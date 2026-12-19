@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "${SUSHI_MLX_PYTHON:-$HOME/.local/share/sushi-glimmer/venv/bin/python}" "$(dirname "$0")/worker.py" "$@"
