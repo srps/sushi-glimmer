@@ -65,6 +65,12 @@ fn runCli(init: std.process.Init) !void {
         return;
     }
 
+    const options = @import("build_options");
+    if (@hasDecl(options, "glimmer") and options.glimmer and @import("glimmer/serve.zig").selected(args)) {
+        gpu_mem.applyMlxCacheLimit();
+        return @import("glimmer/serve.zig").run(io, allocator, args[2..]);
+    }
+
     // ── Subcommands (`run|pull|list|serve|launch|kld|bench|convert|repack|memory-bill|update`) ──
     var dispatch = switch (try cli_dispatch.dispatchSubcommand(allocator, io, args)) {
         .done => return,

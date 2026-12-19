@@ -267,6 +267,8 @@ pub const Tokenizer = struct {
     /// or 3 (`\p{N}{1,3}`, DeepSeek-V4/Llama-3) — parsed from tokenizer.json.
     digit_group: u8 = 1,
     /// Pre-tokenizer grammar, parsed from the tokenizer.json Split regex.
+    /// Optional model-specific split applied before byte-level BPE.
+    custom_split: ?*const fn (std.mem.Allocator, []const u8, *std.ArrayList([]const u8)) anyerror!void = null,
     pretok_style: PretokStyle = .gpt2,
     /// Exact supported Split grammar, selected from tokenizer.json, never model name.
     word_rules: WordRules = .legacy,
@@ -1124,7 +1126,9 @@ pub const Tokenizer = struct {
         // never retains pointers past `text`'s lifetime.
         scratch.words.clearRetainingCapacity();
         defer scratch.words.clearRetainingCapacity();
-        if (self.pretok_style == .gpt2) {
+        if (self.custom_split) |split| {
+            try split(allocator, text, &scratch.words);
+        } else if (self.pretok_style == .gpt2) {
             try gpt2PreTokenizeRules(allocator, text, self.digit_group, self.word_rules, &scratch.words);
         } else try arch_chat.preTokenize(self.pretok_style, allocator, text, &scratch.words);
 

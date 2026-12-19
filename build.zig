@@ -139,6 +139,22 @@ pub fn build(b: *std.Build) void {
     attachEngineDeps(b, mod, webp_obj, native_shims, target, macos_sdk_frameworks, enable_mlx);
     _ = addExl3Module(b, mod, device_mod, target, optimize, strip);
 
+    const glimmer = b.option(bool, "glimmer", "Build Muse Glimmer 1.5 INT4 with MLX") orelse false;
+    build_options.addOption(bool, "glimmer", glimmer);
+    if (glimmer) {
+        if (!enable_mlx) @panic("Glimmer requires MLX");
+        const split = b.addSystemCommand(&.{ "xcrun", "clang", "-fobjc-arc", "-O3", "-c" });
+        split.addFileArg(b.path("src/glimmer/split.m"));
+        split.addArg("-o");
+        mod.addObjectFile(split.addOutputFileArg("glimmer-split.o"));
+        mod.linkFramework("Foundation", .{});
+        const cpp = b.addSystemCommand(&.{ "xcrun", "clang++", "-std=c++20", "-O3", "-Ilib/mlx-src", "-c" });
+        cpp.addFileArg(b.path("src/glimmer/model.cpp"));
+        cpp.addArg("-o");
+        mod.addObjectFile(cpp.addOutputFileArg("glimmer.o"));
+        mod.linkSystemLibrary("mlx", .{ .use_pkg_config = .no });
+        mod.link_libcpp = true;
+    }
     const exe = b.addExecutable(.{ .name = "sushi", .root_module = mod });
     exe.headerpad_max_install_names = true;
     exe.stack_size = 32 * 1024 * 1024;
@@ -155,6 +171,7 @@ pub fn build(b: *std.Build) void {
     metallib_step.dependOn(&install_manifest.step);
 
     b.installArtifact(exe);
+    b.step("cli-only", "Build the CLI with existing Metal libraries").dependOn(&b.addInstallArtifact(exe, .{}).step);
     b.installArtifact(addSushibar(b, target, optimize, strip, macos_sdk_frameworks));
 
     // mlx-serve's engine table (`src/engine_dylib.zig`): the serve path of `sushi`, linking no MLX.
