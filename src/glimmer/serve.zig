@@ -1,4 +1,4 @@
-//! Dedicated single-request text path for Meta's packed fractional_q4 export.
+//! Full native worker and standalone text verification path for Meta's packed fractional_q4 export.
 const std = @import("std");
 const http = @import("../http_conn.zig");
 const head = @import("../http_head.zig");
@@ -170,7 +170,7 @@ pub fn selected(args: []const Str) bool {
 
 pub fn run(io: std.Io, a: Alloc, args: []const Str) !void {
     if (args.len == 0 or eq(args[0], "--help")) {
-        std.debug.print("sushi glimmer --model /absolute/path/to/Muse-Glimmer-1.5-30B-INT4 [--port 8080] [--check-tokenizer]\n", .{});
+        std.debug.print("sushi glimmer --model /absolute/path/to/Muse-Glimmer-1.5-30B-INT4 [--port 8080] [--concurrency N] [--context N] [--prefix-cache-entries N] [--prefix-checkpoint-prompt-end initial|every] [--default-max-tokens N] [--no-dflash] [--dflash-n-draft 0..15] [--no-helion] [--no-helion-attention] [--no-device-optimized-linears] [--kv-storage bf16|q4_gs32_zpf16|q4_1] [--batch-delay-us 0..100000] [--cache-mib N] [--assistant /path/to/assistant] [--no-vision] [--check-tokenizer] [--native-text]\n", .{});
         return;
     }
     var arena = std.heap.ArenaAllocator.init(a);
@@ -179,16 +179,23 @@ pub fn run(io: std.Io, a: Alloc, args: []const Str) !void {
     var dir: ?Str = null;
     var port: u16 = 8080;
     var check = false;
+    var basic = false;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const flag = args[i];
+        if (eq(flag, "--native-text")) {
+            basic = true;
+            continue;
+        }
+        if (eq(flag, "--help")) return run(io, a, &.{"--help"});
+        if (std.mem.startsWith(u8, flag, "--no-") or eq(flag, "--vision") or eq(flag, "--dflash") or eq(flag, "--helion") or eq(flag, "--helion-attention") or eq(flag, "--device-optimized-linears")) continue;
         if (eq(flag, "--check-tokenizer")) {
             check = true;
             continue;
         }
         i += 1;
         if (i >= args.len) return error.MissingArgument;
-        if (eq(flag, "--model")) dir = args[i] else if (eq(flag, "--port")) port = try std.fmt.parseInt(u16, args[i], 10) else if (!eq(flag, "--host") or !eq(args[i], host)) return error.InvalidArgument;
+        if (eq(flag, "--model")) dir = args[i] else if (eq(flag, "--port")) port = try std.fmt.parseInt(u16, args[i], 10) else if (eq(flag, "--host") and !eq(args[i], host)) return error.InvalidArgument;
     }
     const path = try mem.dupeSentinel(u8, dir orelse return error.MissingModel, 0);
     if (!std.fs.path.isAbsolute(path)) return error.AbsolutePathRequired;
@@ -209,6 +216,7 @@ pub fn run(io: std.Io, a: Alloc, args: []const Str) !void {
         std.debug.print("{any}\n", .{ids});
         return;
     }
+    if (!basic) return @import("bridge.zig").serve(io, mem, args, path, port, &tok);
     var listener = try http.startListener(host, port);
     defer listener.deinit(io);
     if (glimmer_load(path.ptr) != 0) return error.LoadFailed;

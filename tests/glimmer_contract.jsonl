@@ -1,0 +1,76 @@
+{"request": {}, "status": 200, "code": null, "completion": 1}
+{"request": {"seed": 0}, "status": 400, "code": "invalid_value", "completion": null}
+{"request": {"seed": -1}, "status": 400, "code": "invalid_value", "completion": null}
+{"request": {"seed": 9223372036854775808}, "status": 400, "code": "invalid_value", "completion": null}
+{"request": {"temperature": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"top_p": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"top_k": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"reasoning_effort": "xhigh"}, "status": 200, "code": null, "completion": 1}
+{"request": {"reasoning_effort": "off"}, "status": 400, "code": "invalid_value", "completion": null}
+{"request": {"reasoning": {"effort": "low"}}, "status": 200, "code": null, "completion": 1}
+{"request": {"reasoning": {"enabled": false}}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"reasoning": {"enabled": true}}, "status": 200, "code": null, "completion": 1}
+{"request": {"include_reasoning": false}, "status": 200, "code": null, "completion": 1}
+{"request": {"chat_template_kwargs": {"enable_thinking": false}}, "status": 200, "code": null, "completion": 1}
+{"request": {"temperature": 2.1}, "status": 400, "code": "invalid_value", "completion": null}
+{"request": {"n": 2}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"stream_options": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"reasoning": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"stream_options": {"include_usage": true}}, "status": 200, "code": null, "completion": 1}
+{"request": {"response_format": {"type": "json_schema", "json_schema": {"name": "A", "schema": {"type": "object"}}}}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"response_format": {"type": "json_object"}}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"tool_choice": "required"}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"logprobs": true}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"top_logprobs": 0}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"parallel_tool_calls": false}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"cache_salt": "x"}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"continue_final_message": true}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"add_generation_prompt": false}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"stop_regex": "a"}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"logit_bias": {}}, "status": 200, "code": null, "completion": 1}
+{"request": {"structured_outputs": {}}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"max_completion_tokens": 2}, "status": 200, "code": null, "completion": 2}
+{"request": {"max_tokens": 0}, "status": 400, "code": "invalid_value", "completion": null}
+{"request": {"model": "not-a-model"}, "status": 404, "code": "model_not_found", "completion": null}
+{"request": {"model": "glimmer"}, "status": 404, "code": "model_not_found", "completion": null}
+{"request": {"model": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"session_id": "space space"}, "status": 400, "code": "invalid_session_id", "completion": null}
+{"request": {"stop": ""}, "status": 200, "code": null, "completion": 1}
+{"request": {"stop": []}, "status": 200, "code": null, "completion": 1}
+{"request": {"messages": []}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"messages": [{"role": "invalid", "content": "bad"}]}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"model": "meta-models/Muse-Glimmer-1.5-30B-INT4"}, "status": 404, "code": "model_not_found", "completion": null}
+{"request": {"ignore_eos": true}, "status": 200, "code": null, "completion": 1}
+{"request": {"reasoning": {"exclude": true}}, "status": 200, "code": null, "completion": 1}
+{"request": {"model": ""}, "status": 404, "code": "model_not_found", "completion": null}
+{"request": {"session_id": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"max_tokens": "3"}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"top_p": "0.8"}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"temperature": true}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"seed": true}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"top_k": -2}, "status": 400, "code": "invalid_value", "completion": null}
+{"request": {"n": 0}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"n": 1.0}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"logprobs": false}, "status": 200, "code": null, "completion": 1}
+{"request": {"top_logprobs": 3}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"stop": [""]}, "status": 200, "code": null, "completion": 1}
+{"request": {"stop": 23}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"min_p": 0.1}, "status": 200, "code": null, "completion": 1}
+{"request": {"repetition_penalty": 1}, "status": 200, "code": null, "completion": 1}
+{"request": {"reasoning": {"other": 1}}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"reasoning": {"enabled": true, "exclude": true}}, "status": 200, "code": null, "completion": 1}
+{"request": {"reasoning": {"effort": "low", "exclude": true}}, "status": 200, "code": null, "completion": 1}
+{"request": {"response_format": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"chat_template_kwargs": {"unknown": "yes"}}, "status": 200, "code": null, "completion": 1}
+{"request": {"chat_template_kwargs": {"reasoning_effort": "medium", "reasoning_strength": "high"}}, "status": 400, "code": "invalid_value", "completion": null}
+{"request": {"messages": [{"role": "user", "content": null}]}, "status": 200, "code": null, "completion": 1}
+{"request": {"messages": [{"role": "user", "content": 123}]}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"messages": [{"role": "assistant", "content": "hi"}]}, "status": 200, "code": null, "completion": 1}
+{"request": {"messages": [{"role": "tool", "content": "hello"}]}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"tools": null}, "status": 200, "code": null, "completion": 1}
+{"request": {"logit_bias": {"1": 0}}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"frequency_penalty": 1}, "status": 400, "code": "unsupported_parameter", "completion": null}
+{"request": {"ignore_eos": null}, "status": 422, "code": "invalid_value", "completion": null}
+{"request": {"max_tokens": 131072}, "status": 400, "code": "context_length_exceeded", "completion": null}
+{"request": {"session_id": ""}, "status": 400, "code": "invalid_session_id", "completion": null}
+{"request": {"max_tokens": 2, "max_completion_tokens": 1}, "status": 200, "code": null, "completion": 1}

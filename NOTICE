@@ -861,3 +861,34 @@ vision encoder in src/step5/ follow the release's reference modeling code
 (`inference/{model,kernel,vision_encoder}.py`), implemented in Zig and Metal on
 Sushi Cooler. (The MTP-3 drafter and image-processor layout follow vLLM under
 Apache-2.0, credited above.)
+
+Optional Muse Glimmer 1.5 INT4 extension
+---------------------------------------
+The Glimmer extension is built separately with -Dglimmer=true. It can
+incorporate code from the following projects during local preparation.
+
+ExecuTorch (BSD), Copyright Meta Platforms, Inc. and affiliates
+https://github.com/pytorch/executorch/tree/3c0b0e2a0cee5d5915c3f3c3ab3261b74d01d574
+Metal cache kernels, cache codec, scalar sampling, media preprocessing
+and Apple video decoding. The preparation script selects kernels and
+removes dependencies on the ExecuTorch tensor adapters. The Sushi
+scheduler, attention, speculative decoder and template renderer follow
+the reference model and runtime. See lib/glimmer/LICENSE after preparation.
+
+JSON for Modern C++ v3.12.0 (MIT), Copyright Niels Lohmann
+https://github.com/nlohmann/json
+Unmodified single header. See lib/glimmer/LICENSE.MIT after preparation.
+
+MLX 0.33.0 (MIT), Copyright Apple Inc.
+https://github.com/ml-explore/mlx
+The native extension uses a private SDK with separate install names for
+the MLX and JACCL libraries. See lib/glimmer/mlx/LICENSE and LICENSE.metal.
+
+Muse Glimmer 1.5 30B INT4 and ExecuTorch exports
+https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4
+https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-ExecuTorch
+User-provided model artifacts. At build time the extension extracts
+generated Metal programs and constant prompt fragments from the pinned
+export and template. Model weights and generated build inputs are not
+part of this repository. See the accompanying model LICENSE and
+USAGE_POLICY.md, and docs/glimmer.md for the build and installation steps.

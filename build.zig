@@ -171,7 +171,31 @@ pub fn build(b: *std.Build) void {
     metallib_step.dependOn(&install_manifest.step);
 
     b.installArtifact(exe);
-    b.step("cli-only", "Build the CLI with existing Metal libraries").dependOn(&b.addInstallArtifact(exe, .{}).step);
+    const cli_only = b.step("cli-only", "Build the CLI with existing Metal libraries");
+    cli_only.dependOn(&b.addInstallArtifact(exe, .{}).step);
+    if (glimmer) {
+        // The opt-in extension is independent of Sushi's general MLX backend.
+        // scripts/build-glimmer-native.sh prepares the pinned build inputs.
+        const native = b.addSystemCommand(&.{"sh"});
+        native.addFileArg(b.path("scripts/build-glimmer-native.sh"));
+        native.addArg("--dylib");
+        const library = native.addOutputFileArg("libsushi_glimmer.dylib");
+        for ([_][]const u8{
+            "draft.cpp",  "engine.cpp", "engine.h",        "kernels.cpp", "kernels.h",
+            "media.h",    "media.mm",   "prompt.cpp",      "protocol.h",  "server.cpp",
+            "schedule.h", "stream.cpp", "video_adapter.h", "vision.cpp",  "vision.h",
+        }) |file| native.addFileInput(b.path(b.fmt("src/glimmer/native/{s}", .{file})));
+        for ([_][]const u8{
+            "MLXCacheKernels.h",              "codec.inc",                        "dflash2_sampling.h",             "json.hpp",
+            "linears.inc",                    "m4_max_offgraph_bf16_kernels.cpp", "m4_max_offgraph_q4_kernels.cpp", "m5_max_offgraph_bf16_kernels.cpp",
+            "m5_max_offgraph_q4_kernels.cpp", "muse_glimmer_video.h",             "muse_glimmer_video.mm",          "muse_glimmer_video_sampling.h",
+            "preprocess.h",                   "prompt.inc",                       "row_sampling.h",                 "sampling.h",
+            "mlx/release",
+        }) |file| native.addFileInput(b.path(b.fmt("lib/glimmer/{s}", .{file})));
+        const install_native = b.addInstallFileWithDir(library, .bin, "libsushi_glimmer.dylib");
+        b.getInstallStep().dependOn(&install_native.step);
+        cli_only.dependOn(&install_native.step);
+    }
     b.installArtifact(addSushibar(b, target, optimize, strip, macos_sdk_frameworks));
 
     // mlx-serve's engine table (`src/engine_dylib.zig`): the serve path of `sushi`, linking no MLX.

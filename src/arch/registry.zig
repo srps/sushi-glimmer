@@ -6,6 +6,10 @@
 const std = @import("std");
 const opts = @import("build_options");
 
+// Optional servers own their own execution lane and HTTP loop. They are
+// deliberately separate from the Trunk and guest-engine architecture tags.
+pub const standalone_servers = if (@hasDecl(opts, "glimmer") and opts.glimmer) .{@import("../glimmer/serve.zig")} else .{};
+
 // One line per arch.
 // `mod` is its `arch.zig` and `chat` its MLX-free face. They are separate decls, so a file is read only where it is
 // used: the host tier uses `chat` alone, and an arch left out of `-Darchs` is read by neither. The line's own
