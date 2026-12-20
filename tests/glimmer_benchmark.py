@@ -87,7 +87,9 @@ def request(port, slot, padding, n, temperature, seed, barrier, stream):
     barrier.wait(timeout=30)
     start = time.monotonic()
     try:
-        conn.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
+        conn.request(
+            "POST", "/v1/chat/completions", body, {"Content-Type": "application/json"}
+        )
         resp = conn.getresponse()
         if resp.status != 200:
             raise RuntimeError((resp.status, resp.read()[:500]))
@@ -109,7 +111,9 @@ def request(port, slot, padding, n, temperature, seed, barrier, stream):
                 for choice in chunk.get("choices", []):
                     delta = choice.get("delta") or {}
                     text = delta.get("content") or ""
-                    think = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    think = (
+                        delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    )
                     if (text or think) and first_text is None:
                         first_text = time.monotonic() - start
                     answer.append(text)
@@ -122,14 +126,21 @@ def request(port, slot, padding, n, temperature, seed, barrier, stream):
             end_reason = c["finish_reason"]
             answer.append(c["message"].get("content") or "")
             reasoning.append(
-                c["message"].get("reasoning_content") or c["message"].get("reasoning") or ""
+                c["message"].get("reasoning_content")
+                or c["message"].get("reasoning")
+                or ""
             )
             usage = row["usage"]
             complete = True
         end = time.monotonic()
     finally:
         conn.close()
-    if not (usage and complete and end_reason == "length" and usage["completion_tokens"] == n):
+    if not (
+        usage
+        and complete
+        and end_reason == "length"
+        and usage["completion_tokens"] == n
+    ):
         raise AssertionError((complete, end_reason, usage, port))
     cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
     if cached or (padding == 0 and usage["prompt_tokens"] != 168):
@@ -152,18 +163,63 @@ def request(port, slot, padding, n, temperature, seed, barrier, stream):
         "prompt_tokens": usage["prompt_tokens"],
         "completion_tokens": n,
         "cached_tokens": cached,
-        "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+        "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get(
+            "reasoning_tokens"
+        ),
         "answer_sha256": digest(answer),
         "reasoning_sha256": digest(reasoning),
     }
 
 
-def burst(name, port, pids, c, n, temp, seed, padding, stream):
+class StagedArrival:
+    """Secondary control for the admission sequence seen in worker.py.
+
+    The primary simultaneous trial never uses this class. Keep both clients'
+    arrival offsets and the entire burst duration, including the stagger.
+    """
+
+    def __init__(self, start, port, idx, before):
+        self.start = start
+        self.port = port
+        self.idx = idx
+        self.before = before
+
+    def wait(self, timeout):
+        self.start.wait(timeout=timeout)
+        if self.idx == 0:
+            return
+        if not self.before:
+            # Requests queue while the first prompt runs in the stock worker.
+            time.sleep(0.04 + 0.015 * (self.idx - 1))
+            return
+        # Sushi admits all available prompts at a scheduling boundary. Release
+        # each later client during its predecessor's last draft round.
+        expected = self.before["draft_calls"] + self.idx + 1
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if metrics(self.port)["draft_calls"] >= expected:
+                return
+            time.sleep(0.005)
+        raise TimeoutError("No DFlash admission point")
+
+
+def burst(name, port, pids, c, n, temp, seed, padding, stream, staged=False):
     before = metrics(port) if name.startswith("sushi") else {}
     barrier = threading.Barrier(c)
     with concurrent.futures.ThreadPoolExecutor(c) as pool:
         jobs = [
-            pool.submit(request, port, i, padding, n, temp, seed, barrier, stream) for i in range(c)
+            pool.submit(
+                request,
+                port,
+                i,
+                padding,
+                n,
+                temp,
+                seed,
+                StagedArrival(barrier, port, i, before) if staged else barrier,
+                stream,
+            )
+            for i in range(c)
         ]
         rows = [f.result() for f in jobs]
     end = max(row["end"] for row in rows)
@@ -242,9 +298,16 @@ def main():
     ap.add_argument("--warmup", type=int, default=64)
     ap.add_argument("--repeats", type=int, default=6)
     ap.add_argument("--temperature", type=float, nargs="+", default=[0, 1])
-    ap.add_argument("--padding", type=int, default=0, help="repeat a 7-word context sentence")
+    ap.add_argument(
+        "--padding", type=int, default=0, help="repeat a 7-word context sentence"
+    )
     ap.add_argument("--no-stream", action="store_true")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument(
+        "--staged",
+        action="store_true",
+        help="Secondary client-side admission control for stock Muse and native DFlash only",
+    )
     args = ap.parse_args()
     if (
         not 0 < min(args.concurrency) <= max(args.concurrency) <= len(NAMES)
@@ -257,6 +320,17 @@ def main():
     for value in args.engine:
         name, port, *pid = value.split(":")
         engines.append((name, int(port), process_tree(int(pid[0])) if pid else []))
+
+    if args.staged and (
+        {e[0] for e in engines} != {"sushi", "muse"}
+        or max(args.concurrency) > 4
+        or args.padding
+        or args.tokens < 48
+        or 0 < args.warmup < 48
+    ):
+        ap.error(
+            "staged control requires Sushi and Muse with <=4 clients, >=48 tokens, no padding"
+        )
 
     def log(**row):
         print(json.dumps(row, separators=(",", ":")), flush=True)
@@ -278,7 +352,16 @@ def main():
                 log(
                     kind="warmup",
                     time=now(),
-                    **burst(*e, c, args.warmup, 0.0, args.seed, args.padding, not args.no_stream),
+                    **burst(
+                        *e,
+                        c,
+                        args.warmup,
+                        0.0,
+                        args.seed,
+                        args.padding,
+                        not args.no_stream,
+                        args.staged,
+                    ),
                 )
     for trial in range(args.repeats):
         for j, temp in enumerate(args.temperature):
@@ -287,11 +370,26 @@ def main():
                 results = []
                 for e in order:
                     row = burst(
-                        *e, c, args.tokens, temp, args.seed + trial, args.padding, not args.no_stream
+                        *e,
+                        c,
+                        args.tokens,
+                        temp,
+                        args.seed + trial,
+                        args.padding,
+                        not args.no_stream,
+                        args.staged,
                     )
                     log(kind="trial", time=now(), trial=trial, **row)
                     results.append(row)
-                if len({tuple(t["request_sha256"] for t in r["requests"]) for r in results}) != 1:
+                if (
+                    len(
+                        {
+                            tuple(t["request_sha256"] for t in r["requests"])
+                            for r in results
+                        }
+                    )
+                    != 1
+                ):
                     raise AssertionError("requests differ")
                 if len({r["prompt_tokens"] for r in results}) != 1:
                     raise AssertionError("different inputs")

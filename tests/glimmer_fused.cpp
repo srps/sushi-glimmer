@@ -13,8 +13,33 @@ static void eq(const array &a, const array &b, const char *part) {
   if (mismatch)
     throw std::runtime_error(part);
 }
+// A grouped invocation must round exactly like independent attention.
+// In MLX 0.33, BF16 8x321 is the first M5 Max shape that splits differently
+// across two lanes. 8x161 is the corresponding four-lane boundary.
+static void check_sdpa(int width, int keys, int count) {
+  auto q = astype(random::normal({count, 32, width, 128}), bfloat16);
+  auto k = astype(random::normal({count, 2, keys, 128}), bfloat16);
+  auto v = astype(random::normal({count, 2, keys, 128}), bfloat16);
+  auto run = [&](int batch) {
+    Arrays pieces;
+    for (int i = 0; i < count; i += batch) {
+      auto sub = [&](const array &t) {
+        return slice(t, {i, 0, 0, 0}, {std::min(i + batch, count), t.shape(1), t.shape(2), 128});
+      };
+      pieces.push_back(glimmer::sdpa(sub(q), sub(k), sub(v), 1.f / std::sqrt(128.f), "causal"));
+    }
+    return cat(pieces);
+  };
+  eq(run(1), run(sdpa_group_limit(width, keys, m5() && has_nax())), "grouped attention");
+}
 int main() {
   try {
+    random::seed(42);
+    for (int k : {112, 128, 160, 161, 168, 192, 224, 320, 321, 512, 768, 1024, 2048}) {
+      for (int n : {1, 2, 3, 4, 5, 6, 7, 8, 16, 64})
+        check_sdpa(n, k, 4);
+    }
+    std::cout << "PASS grouped SDPA across 130 attention shapes" << std::endl;
     random::seed(42);
     for (int n : {1, 2, 7, 8, 16, 24, 32, 65, 512}) {
       auto x = astype(random::normal({n, 8704}), bfloat16);

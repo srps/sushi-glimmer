@@ -123,9 +123,19 @@ uses a different minimal model and is excluded from native performance results.
    Attention reads only that owner's visible keys. Matching shapes can share one
    SDPA invocation with a separate batch dimension per owner. Other shapes use
    per-owner attention. Grouping requests never makes one prompt visible to another.
+   MLX 0.33 can change the reduction order of its [split attention kernel](https://github.com/ml-explore/mlx/blob/v0.33.0/mlx/backend/metal/scaled_dot_product_attention.cpp#L1038-L1092)
+   when the batch dimension changes. On M5 Max, two owners with eight queries
+   can share that path for 320 keys. At 321 keys the dispatcher splits them
+   to preserve the original 32-key reduction tiles. The matrix projections
+   remain shared in both cases.
 3. During prefill only finished prompts need next-token scores. A mixed step
    processes each current decode anchor alongside the incoming prompt chunks.
    New tails and current decodes can then share a speculative round.
+   Keep newly committed features together through an ordinary anchor.
+   Draining them early can change the BF16 result of the assistant's first
+   projection. Drain overflow in 512-row pieces and group the remaining
+   owners in order up to 512 context rows and 32 owners per draft call.
+   These limits come from the draft_forward input shapes of the pinned export.
 4. [DFlash2](../src/glimmer/native/draft.cpp) consumes committed features from target
    layers 1, 13, 25, 37 and 49. It runs five bidirectional sliding layers on a
    16-position block per owner, starting with the current anchor. Two-tap
@@ -179,6 +189,11 @@ independent options.
   residual RMS normalization, draft convolutions and Q4_1 cache I/O. Rounding
   boundaries matter. For instance the draft convolution preserves two separately
   rounded products before addition.
+
+The assistant groups only identical history lengths for attention. A shorter
+history otherwise needs a padding mask, which can change the selected SDPA
+implementation and the draft trajectory. The assistant still shares its
+projections, vocabulary ranking and pair scores across requests.
 
 The optional [vision encoder](../src/glimmer/native/vision.cpp) loads the fourth shard
 on first use. [Apple image and video decoding](../src/glimmer/native/media.mm)
@@ -244,6 +259,35 @@ scripts/gpu-lock.sh run glimmer-bench --max-min 45 -- \
 python3 tests/glimmer_report.py /tmp/glimmer-pair
 ```
 
+An additional [source and live worker comparison](../tests/glimmer_reference/run.sh)
+targets the M5 Max. It runs the official ExecuTorch MLX interpreter in a
+separate test program. It checks the PTE and the archives for the pinned
+ExecuTorch and FlatBuffers 25.12.19 revisions. The interpreter takes one
+MLX 0.33 API adjustment, an empty optional parameter to quantized_matmul.
+It uses the same MLX SDK as the fork. The packaged worker is unmodified.
+
+Use an absolute `PYTHON` path to Python 3.12 with NumPy. The optional test
+also needs CMake and Ninja, or an absolute `FLATC` path to flatc 25.12.19.
+Set `ET_ARCHIVE` and `FLAT_ARCHIVE` to absolute local tarball paths to work
+offline. The destination must be new and have several GiB available.
+
+```sh
+scripts/gpu-lock.sh run glimmer-oracle --max-min 30 -- \
+  tests/glimmer_reference/run.sh /tmp/glimmer-reference
+```
+
+- Compare every FP32 bit of four owners' last-row target scores and all five
+  feature taps at each step. Check 19 packed shapes for each of BF16 and
+  Q4 GS32 including heterogeneous prompts, active decode anchors and ring wrap.
+- For five fixed admission sequences, compare every draft token, target
+  correction and emitted token in the first 256 generated positions using
+  the released embedding, assistant and target graphs.
+- Separately send the Rust prompts to the installed worker. Infer admission
+  steps from the observed token bursts and give Sushi only the prompts and
+  arrival order. The test fails if any regenerated token differs. Burst
+  grouping uses a 12 ms threshold calibrated for this machine, so check
+  the original event times if the control is run under load.
+
 The benchmark warms each concurrency, alternates server order and sends one
 burst at a time. It verifies completion length, uncached inputs, timing and
 matching request digests. The report pools generated tokens over the sum of
@@ -255,8 +299,16 @@ comparing total model memory.
 
 For controls, set `SUSHI_CONTROL_FLAGS='--concurrency 1'` before the GPU
 lock command to compare four callers with a serialized copy of the same
-build. Use `SUSHI_CONTROL_FLAGS='--no-helion'` for the generic MLX path.
+build. Use `SUSHI_CONTROL_FLAGS='--no-helion'` to disable device-specific linear and cache dispatch.
 For a comparison with compression on both servers, set both
 `SUSHI_FLAGS` and `MUSE_FLAGS` to `--kv-storage q4_gs32_zpf16` instead.
 Each invocation needs a new output directory. Check the emitted counters
 before attributing a speed difference to a particular kernel family.
+
+The optional `--staged` timing control tests the same request bodies with
+deliberately different arrival offsets. Subsequent clients queue during
+the first Muse prompt. Sushi's faster admission needs clients released at
+successive draft calls to reproduce that batching pattern. The overall
+interval includes the delay. Inspect the recorded start times, mixed-step
+counters, and output digests for every trial. Use default simultaneous
+arrivals for the main end-to-end comparison.

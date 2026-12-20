@@ -106,7 +106,43 @@ void isolation(Engine &model, const Tokens &fixed, const Tokens &neighbor, int n
     rejected = true;
   }
   require(rejected, "duplicate owner accepted");
-  std::cout << "PASS isolated prefill, sampling, rollback, snapshot and all cache planes" << std::endl;
+  std::cout << "PASS isolated prefill, sampling, rollback, snapshot and all cache planes"
+            << std::endl;
+}
+// Model the worst case at the end of two long prefills. A single verification
+// cannot consume all the saved feature rows. Each subgroup must see the same
+// uncommitted anchor and have exactly the same result as its own verification.
+static void draft_boundaries(Engine &model) {
+  State a, b;
+  Tokens prompt(513, 1735);
+  prompt[0] = 200000;
+  Sampling greedy{0, 1, 0, 42};
+  model.prefill(a, prompt);
+  require(a.pos == 513 && a.features && a.features->shape(0) == 513, "partial prompt taps");
+  prompt.resize(512);
+  prompt[23] = 12345;
+  model.prefill(b, prompt);
+  State left = a, right = b;
+  std::vector<Prefill> empty;
+  std::vector<Decode> both{{&a, greedy, a.first(greedy), 7}, {&b, greedy, b.first(greedy), 7}};
+  auto calls = stats.draft_calls.load();
+  model.run(empty, both);
+  require(stats.draft_calls == calls + 2, "draft context budget");
+  require(a.draft[0][0].shape(2) == 513 && b.draft[0][0].shape(2) == 512, "lost draft context");
+  for (int i = 0; i < 2; ++i) {
+    auto &s = i ? right : left;
+    std::vector<Decode> single{{&s, greedy, s.first(greedy), 7}};
+    model.run(empty, single);
+    require(single[0].output == both[i].output, "verification split changed tokens");
+    identical(i ? b : a, s);
+  }
+  auto before = a.features->shape(0);
+  State c;
+  std::vector<Prefill> mixed{{&c, {200000, 123, 456}}};
+  std::vector<Decode> step{{&a, greedy, both[0].output.back(), 0}};
+  model.run(mixed, step);
+  require(a.features->shape(0) == before + 1, "mixed step consumed draft features early");
+  std::cout << "PASS partial prefill, verification split and deferred mixed anchor" << std::endl;
 }
 int main(int argc, char **argv) {
   try {
@@ -144,7 +180,8 @@ int main(int argc, char **argv) {
       prefix.clear();
       compare(*independent.scores, *x.scores, .09f);
       compare(*other.scores, *y.scores, .09f);
-      require(first == independent.first(greedy) && second == other.first(greedy), "batch isolation");
+      require(first == independent.first(greedy) && second == other.first(greedy),
+              "batch isolation");
     }
     Tokens generated;
     for (int i = 0; i < 5; ++i) {
@@ -196,6 +233,7 @@ int main(int argc, char **argv) {
     if (!long_test) {
       isolation(model, b, a, 1);
       isolation(model, b, a, 2);
+      draft_boundaries(model);
     }
     std::cout << "PASS" << std::endl;
   } catch (const std::exception &e) {

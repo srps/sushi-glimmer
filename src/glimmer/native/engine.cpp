@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 
 namespace glimmer {
 using namespace mx;
@@ -125,7 +126,7 @@ array attend(const Arrays &fused, const std::vector<Segment> &spans, int layer, 
     int index;
     array q, k, v;
   };
-  std::map<std::pair<int, int>, std::vector<Part>> groups;
+  std::map<std::tuple<int, int, int>, std::vector<Part>> groups;
   std::vector<std::optional<array>> results(spans.size());
   for (int i = 0; i < int(spans.size()); ++i) {
     const auto &[owner, start, n, verify, produce_output] = spans[i];
@@ -156,10 +157,11 @@ array attend(const Arrays &fused, const std::vector<Segment> &spans, int layer, 
         continue;
       }
     }
-    groups[{n, count}].push_back({i, q, read[0], read[1]});
+    const int limit = sdpa_group_limit(n, count, m5() && has_nax());
+    groups[{n, count, i / limit}].push_back({i, q, read[0], read[1]});
   }
   for (auto &[shape, parts] : groups) {
-    auto [n, count] = shape;
+    auto [n, count, group] = shape;
     std::optional<array> mask;
     if (local && count > window) {
       auto col = arange(count);
@@ -194,9 +196,10 @@ struct Target {
   array final;
   std::vector<Block> layers;
   explicit Target(const Weights &w)
-      : embedding(projection(w, "model.language_model.embed_tokens")), head(projection(w, "lm_head")),
-        final(gain(w, "model.language_model.norm", false)) {
-    if (head.codes.shape() != Shape{vocab, hidden / 8} || embedding.codes.shape() != head.codes.shape())
+      : embedding(projection(w, "model.language_model.embed_tokens")),
+        head(projection(w, "lm_head")), final(gain(w, "model.language_model.norm", false)) {
+    if (head.codes.shape() != Shape{vocab, hidden / 8} ||
+        embedding.codes.shape() != head.codes.shape())
       throw std::invalid_argument("invalid Glimmer vocab");
     layers.reserve(52);
     for (int i = 0; i < 52; i++)
@@ -251,7 +254,8 @@ array Engine::logits(const array &x) const {
 }
 
 bool Sampling::gumbel() const {
-  return temperature > 0 && !muse_glimmer::uses_top_k(top_k, vocab) && !muse_glimmer::uses_top_p(top_p);
+  return temperature > 0 && !muse_glimmer::uses_top_k(top_k, vocab) &&
+         !muse_glimmer::uses_top_p(top_p);
 }
 uint32_t Sampling::draw(const float *values, int position) const {
   static thread_local muse_glimmer::SamplingWorkspace workspace;
@@ -313,16 +317,47 @@ void Engine::run(std::vector<Prefill> &prompts, std::vector<Decode> &decodes) {
   for (auto &p : prompts)
     add(p.state, int(p.ids.size()), false, p.produce_output);
   for (auto &d : decodes) {
-    if (d.max_emit < 1 || d.proposals < 0 || d.proposals > 15 || (d.proposals && !draft) || !d.state ||
-        !d.state->scores)
+    if (d.max_emit < 1 || d.proposals < 0 || d.proposals > 15 || (d.proposals && !draft) ||
+        !d.state || !d.state->scores)
       throw std::invalid_argument("bad speculative request");
     add(d.state, 1 + d.proposals, true, true);
     d.output.clear();
   }
   if (total > chunk)
     throw std::invalid_argument("Glimmer batch exceeds 512 rows");
-  if (draft)
-    draft->context(owners);
+  if (draft) {
+    // A mixed step appends its normal anchor to the pending target taps.
+    // Consuming the previous taps before the anchor would change the row
+    // count of the assistant's context projection and its BF16 rounding.
+    for (auto *s : owners)
+      while (s->features && s->features->shape(0) > chunk)
+        draft->context({s});
+    std::vector<State *> context;
+    std::vector<int> pending;
+    for (auto &d : decodes) {
+      auto *s = d.state;
+      pending.push_back(d.proposals && s->features ? s->features->shape(0) : 0);
+      if (d.proposals)
+        context.push_back(s);
+    }
+    auto ends = verification_ends(pending);
+    if (ends.size() > 1) {
+      // Each sub-batch fits, so the call below cannot split again. The
+      // preceding checks apply across the whole set, including owner uniqueness.
+      std::vector<Prefill> empty;
+      int begin = 0;
+      for (int end : ends) {
+        std::vector<Decode> part(decodes.begin() + begin, decodes.begin() + end);
+        run(begin == 0 ? prompts : empty, part);
+        for (int j = begin; j < end; ++j)
+          decodes[j].output = std::move(part[j - begin].output);
+        begin = end;
+      }
+      return;
+    }
+    if (!context.empty())
+      draft->context(context);
+  }
   auto candidates = draft ? draft->propose(*this, decodes) : std::vector<Tokens>{};
   if (!draft)
     for (auto &d : decodes)
@@ -375,8 +410,8 @@ void Engine::run(std::vector<Prefill> &prompts, std::vector<Decode> &decodes) {
       selected.push_back(verify ? rows(x, start, n) : rows(x, start + n - 1, 1));
   // Partial prefill contributes KV and DFlash features only. Including
   // intermediate prompt tails here changes the output head's kernel shape.
-  auto scores =
-      selected.empty() ? zeros({0, vocab}, float32) : logits(fused_norm(cat(selected), target->final));
+  auto scores = selected.empty() ? zeros({0, vocab}, float32)
+                                 : logits(fused_norm(cat(selected), target->final));
   Arrays work{scores};
   if (draft)
     work.push_back(cat(taps, -1));
@@ -408,8 +443,10 @@ void Engine::run(std::vector<Prefill> &prompts, std::vector<Decode> &decodes) {
       logit += verify ? n : 1;
     } else
       s->scores.reset();
-    if (draft)
-      s->features = rows(work[1], start, committed);
+    if (draft) {
+      auto fresh = rows(work[1], start, committed);
+      s->features = s->features ? concatenate({*s->features, fresh}, 0) : fresh;
+    }
     s->pos += committed;
   }
   Arrays tails;

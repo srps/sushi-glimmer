@@ -3,6 +3,7 @@
 #include "row_sampling.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 
 namespace glimmer {
@@ -26,8 +27,8 @@ Projection load_proj(const Weights &w, const std::string &key,
     auto a = w.at(p + ".weight_packed");
     auto s = w.at(p + ".weight_scale");
     auto o = w.at(p + ".weight_offset");
-    if (a.dtype() != uint8 || s.dtype() != float16 || o.dtype() != float16 || s.shape() != o.shape() ||
-        s.shape() != Shape{a.shape(0), a.shape(1) / 128})
+    if (a.dtype() != uint8 || s.dtype() != float16 || o.dtype() != float16 ||
+        s.shape() != o.shape() || s.shape() != Shape{a.shape(0), a.shape(1) / 128})
       throw std::invalid_argument("invalid assistant projection: " + p);
     packed.push_back(view(a, uint32));
     // Reproduce the draft export's Q4_K -> signed INT4 -> MLX conversion.
@@ -82,10 +83,11 @@ struct Layer {
   Layer(const Weights &w, const std::string &p)
       : q(load_proj(w, p + "self_attn.q_proj")), kp(load_proj(w, p + "self_attn.k_proj")),
         vp(load_proj(w, p + "self_attn.v_proj")), o(load_proj(w, p + "self_attn.o_proj")),
-        up(load_proj(w, p + "mlp.", {"gate_proj", "up_proj"})), down(load_proj(w, p + "mlp.down_proj")),
-        pre(w.at(p + "input_layernorm.weight")), post(w.at(p + "post_attention_layernorm.weight")),
-        qn(w.at(p + "self_attn.q_norm.weight")), kn(w.at(p + "self_attn.k_norm.weight")),
-        attn(w, p + "attention_conv"), mlp(w, p + "mlp_conv") {
+        up(load_proj(w, p + "mlp.", {"gate_proj", "up_proj"})),
+        down(load_proj(w, p + "mlp.down_proj")), pre(w.at(p + "input_layernorm.weight")),
+        post(w.at(p + "post_attention_layernorm.weight")), qn(w.at(p + "self_attn.q_norm.weight")),
+        kn(w.at(p + "self_attn.k_norm.weight")), attn(w, p + "attention_conv"),
+        mlp(w, p + "mlp_conv") {
     eval(pre, post, qn, kn);
   }
   KV context_kv(const array &k, const array &v, const Rotary &rotary) const {
@@ -97,12 +99,14 @@ array attend_batch(const Layer &b, const array &h, const std::vector<const Decod
   const int count = int(batch.size());
   auto pk = b.kp(h), pv = b.vp(h);
   auto queries = b.q(h);
-  int longest = 0;
-  for (auto *d : batch)
-    longest = std::max(longest, d->state->draft[index][0].shape(2));
-  Arrays qs, ks, vs, masks;
-  auto col = arange(longest + block_size);
-  auto row = expand_dims(arange(longest, longest + block_size), 1);
+  // Keep the shared projections, but never pad a shorter owner's KV.
+  // An explicit padding mask changes the SDPA kernel and its rounding.
+  // Only exact matches can share the bidirectional window operation.
+  struct Part {
+    int owner;
+    array q, k, v;
+  };
+  std::map<int, std::vector<Part>> groups;
   for (int i = 0; i < count; i++) {
     auto &s = *batch[i]->state;
     auto &kv = s.draft[index];
@@ -110,30 +114,26 @@ array attend_batch(const Layer &b, const array &h, const std::vector<const Decod
     auto current = b.context_kv(rows(pk, i * block_size, block_size),
                                 rows(pv, i * block_size, block_size), rotary);
     auto q = rotary(norm(heads(rows(queries, i * block_size, block_size)), b.qn), false);
-    qs.push_back(q);
-    int pad = longest - kv[0].shape(2);
-    for (int j = 0; j < 2; j++) {
-      Arrays parts;
-      if (pad)
-        parts.push_back(zeros({1, 8, pad, 128}, bfloat16));
-      parts.push_back(kv[j]);
-      parts.push_back(current[j]);
-      (j ? vs : ks).push_back(cat(parts, 2));
-    }
-    masks.push_back(
-        reshape(logical_and(col >= pad, col > row - window), {1, 1, block_size, longest + block_size}));
+    groups[kv[0].shape(2)].push_back(
+        {i, q, concatenate({kv[0], current[0]}, 2), concatenate({kv[1], current[1]}, 2)});
   }
-  // Equal lengths can share native sliding attention without padding.
-  // A mixed batch needs a left-pad mask in addition to window boundaries.
-  bool needs_mask = std::any_of(batch.begin(), batch.end(), [&](const Decode *d) {
-    return d->state->draft[index][0].shape(2) != longest;
-  });
-  std::optional<array> mask;
-  if (needs_mask)
-    mask = cat(masks);
-  return b.o(flatten_heads(
-      fast::scaled_dot_product_attention(cat(qs), cat(ks), cat(vs), 1.f / std::sqrt(128.f),
-                                         needs_mask ? -1 : window, mask ? "array" : "", mask)));
+  std::vector<std::optional<array>> result(count);
+  for (auto &[length, parts] : groups) {
+    Arrays qs, ks, vs;
+    for (auto &p : parts) {
+      qs.push_back(p.q);
+      ks.push_back(p.k);
+      vs.push_back(p.v);
+    }
+    auto y = flatten_heads(fast::scaled_dot_product_attention(
+        cat(qs), cat(ks), cat(vs), 1.f / std::sqrt(128.f), window, "", {}));
+    for (int i = 0; i < int(parts.size()); ++i)
+      result[parts[i].owner] = rows(y, i * block_size, block_size);
+  }
+  Arrays ordered;
+  for (auto &r : result)
+    ordered.push_back(r.value());
+  return b.o(cat(ordered));
 }
 } // namespace
 struct Draft::Impl {
@@ -154,14 +154,15 @@ struct Draft::Impl {
       layers.emplace_back(w, "layers." + std::to_string(i) + ".");
   }
 };
-Draft::Draft(const std::string &path) : impl(std::make_unique<Impl>(load_safetensors(path).first)) {}
+Draft::Draft(const std::string &path) : impl(std::make_unique<Impl>(load_safetensors(path).first)) {
+}
 Draft::~Draft() = default;
 
 void Draft::context(const std::vector<State *> &owners) {
   Arrays parts;
   for (auto *s : owners)
     if (s->features)
-      parts.push_back(*s->features);
+      parts.push_back(rows(*s->features, 0, std::min(chunk, s->features->shape(0))));
   if (parts.empty())
     return;
   // Project only the newly committed target features, once for all owners.
@@ -173,8 +174,10 @@ void Draft::context(const std::vector<State *> &owners) {
     for (auto *s : owners) {
       if (!s->features)
         continue;
-      int n = s->features->shape(0);
-      auto fresh = b.context_kv(rows(pk, start, n), rows(pv, start, n), Rotary::at(s->pos - n, n));
+      int pending = s->features->shape(0);
+      int n = std::min(chunk, pending);
+      auto fresh =
+          b.context_kv(rows(pk, start, n), rows(pv, start, n), Rotary::at(s->pos - pending, n));
       auto &old = s->draft[i];
       if (!old.empty()) {
         for (int k = 0; k < 2; k++) {
@@ -186,8 +189,12 @@ void Draft::context(const std::vector<State *> &owners) {
       start += n;
     }
   }
-  for (auto *s : owners)
-    s->features.reset();
+  for (auto *s : owners) {
+    if (s->features && s->features->shape(0) > chunk)
+      s->features = rows(*s->features, chunk, s->features->shape(0) - chunk);
+    else
+      s->features.reset();
+  }
 }
 
 std::vector<Tokens> Draft::propose(const Engine &model, const std::vector<Decode> &requests) {
@@ -262,8 +269,8 @@ std::vector<Tokens> Draft::propose(const Engine &model, const std::vector<Decode
     std::vector<uint64_t> path(req.proposals + 1, req.anchor);
     bool ok;
     if (req.policy.gumbel()) {
-      ok = muse_glimmer::sample_dflash2_gumbel_path(choices, weights, req.proposals, selector_k, vocab,
-                                                    req.policy.temperature, req.policy.seed,
+      ok = muse_glimmer::sample_dflash2_gumbel_path(choices, weights, req.proposals, selector_k,
+                                                    vocab, req.policy.temperature, req.policy.seed,
                                                     req.state->pos + 1, path);
     } else {
       // Meta's MLX executor walks the greedy proposal path for filtered
@@ -271,8 +278,8 @@ std::vector<Tokens> Draft::propose(const Engine &model, const std::vector<Decode
       auto rng = sampling::draw_rng(req.policy.seed, req.state->pos, 1);
       std::vector<std::vector<float>> probs;
       muse_glimmer::SamplingWorkspace scratch;
-      ok = muse_glimmer::sample_dflash2_path(rng, choices, weights, req.proposals, selector_k, vocab, 0,
-                                             true, path, probs, scratch);
+      ok = muse_glimmer::sample_dflash2_path(rng, choices, weights, req.proposals, selector_k,
+                                             vocab, 0, true, path, probs, scratch);
     }
     if (!ok)
       throw std::runtime_error("invalid DFlash2 transition");

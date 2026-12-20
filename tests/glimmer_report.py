@@ -32,7 +32,9 @@ def interval(sample):
         if len(sample) <= 6
         else (rng.choices(range(len(sample)), k=len(sample)) for _ in range(20000))
     )
-    ratios = sorted(sum(sample[i][1] for i in p) / sum(sample[i][0] for i in p) for p in picks)
+    ratios = sorted(
+        sum(sample[i][1] for i in p) / sum(sample[i][0] for i in p) for p in picks
+    )
     return [ratios[round(q * (len(ratios) - 1))] for q in (0.025, 0.975)]
 
 
@@ -46,12 +48,18 @@ def validate(burst, settings, initial):
         "incomplete burst",
     )
     for r in requests:
-        require(r["cached_tokens"] == 0 and r["completion_tokens"] == cap, "cache or token count")
+        require(
+            r["cached_tokens"] == 0 and r["completion_tokens"] == cap,
+            "cache or token count",
+        )
         require(r["prompt_tokens"] == burst["prompt_tokens"], "prompt length")
         require(math.isclose(r["seconds"], r["end"] - r["start"]), "duration")
         require(r["finish_reason"] == "length", "early stop")
         if not settings["no_stream"]:
-            require(0 <= r["frame_s"] <= r["first_text_s"] <= r["seconds"], "stream timestamp")
+            require(
+                0 <= r["frame_s"] <= r["first_text_s"] <= r["seconds"],
+                "stream timestamp",
+            )
         for key in ("request_sha256", "reasoning_sha256", "answer_sha256"):
             require(len(bytes.fromhex(r[key])) == 32, "invalid SHA-256")
     wall = max(r["end"] for r in requests) - min(r["start"] for r in requests)
@@ -61,10 +69,23 @@ def validate(burst, settings, initial):
         and math.isclose(users * cap / wall, burst["tps"]),
         "wall time",
     )
+    if settings.get("staged") and users > 1:
+        launches = [r["start"] for r in requests]
+        require(
+            launches == sorted(launches)
+            and max(launches) < min(r["end"] for r in requests),
+            "invalid staged arrivals",
+        )
+        if name == "sushi":
+            require(
+                burst["delta"]["mixed_calls"] == users - 1, "missed staged admission"
+            )
     if name.startswith("sushi"):
         delta = burst["delta"]
         require(
-            not delta["cancelled"] and not delta["errors"] and delta["completed"] == users,
+            not delta["cancelled"]
+            and not delta["errors"]
+            and delta["completed"] == users,
             "server errors",
         )
         require(
@@ -136,19 +157,30 @@ def report(folder):
         if b["engine"] in totals:
             totals[b["engine"]].update(b["delta"])
         if b["kind"] == "warmup":
-            require(b["tokens_each"] == settings["warmup"] and not trial, "unexpected warmup")
+            require(
+                b["tokens_each"] == settings["warmup"] and not trial,
+                "unexpected warmup",
+            )
             warmups.append((b["concurrency"], b["engine"]))
             continue
-        require(b["kind"] == "trial" and b["tokens_each"] == settings["tokens"], "unexpected burst")
+        require(
+            b["kind"] == "trial" and b["tokens_each"] == settings["tokens"],
+            "unexpected burst",
+        )
         k = (b["trial"], b["temperature"], b["concurrency"], b["engine"])
         require(
-            k not in trial and b["seed"] == settings["seed"] + b["trial"], "duplicate or seed mismatch"
+            k not in trial and b["seed"] == settings["seed"] + b["trial"],
+            "duplicate or seed mismatch",
         )
         trial[k] = b
         sequence.append(k)
     require(
         warmups
-        == ([(c, e) for c in settings["concurrency"] for e in engines] if settings["warmup"] else []),
+        == (
+            [(c, e) for c in settings["concurrency"] for e in engines]
+            if settings["warmup"]
+            else []
+        ),
         "warmups",
     )
     expected = [
@@ -164,14 +196,20 @@ def report(folder):
         final = json.loads((folder / file).read_bytes())
         initial = setup["settings"][name]
         require(
-            initial["native"] and final["native"] and final["active"] == final["queued"] == 0,
+            initial["native"]
+            and final["native"]
+            and final["active"] == final["queued"] == 0,
             "server status",
         )
         for key, count in counts.items():
-            require(final[key] - initial[key] == count, f"unaccounted server counter {key}")
+            require(
+                final[key] - initial[key] == count, f"unaccounted server counter {key}"
+            )
     rows = []
     for t, c in itertools.product(settings["temperature"], settings["concurrency"]):
-        groups = [[trial[i, t, c, e] for i in range(settings["repeats"])] for e in engines]
+        groups = [
+            [trial[i, t, c, e] for i in range(settings["repeats"])] for e in engines
+        ]
         pairs = [(a["seconds"], b["seconds"]) for a, b in zip(*groups, strict=True)]
         stats = [summarize(g) for g in groups]
         exact = 0
@@ -220,7 +258,11 @@ if __name__ == "__main__":
     if args.json:
         print(json.dumps(result, indent=2))
     else:
-        print("T  C  " + "  ".join(result["engines"]) + "   ratio    paired wins   output matches")
+        print(
+            "T  C  "
+            + "  ".join(result["engines"])
+            + "   ratio    paired wins   output matches"
+        )
         for r in result["rows"]:
             print(
                 f"{r['temperature']:g}  {r['concurrency']}  "
