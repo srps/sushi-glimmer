@@ -1122,6 +1122,18 @@ pub fn crossOriginRefusedForPeer(
         .ws_upgrade => std.mem.eql(u8, method, "GET") and ws_mod.isUpgrade(headers),
     };
     if (!guarded) return false;
+    return crossOriginRefusedHeaders(headers, host, port, peer_is_loopback, own_local_host);
+}
+
+/// The same check as `crossOriginRefusedForPeer` for a route its caller always guards, such as a
+/// route that `sushi serve` does not own.
+pub fn crossOriginRefusedHeaders(
+    headers: []const u8,
+    host: []const u8,
+    port: u16,
+    peer_is_loopback: bool,
+    own_local_host: ?[]const u8,
+) bool {
     var origin_it = http_head.fields(headers, "origin");
     const origin = origin_it.next() orelse return false;
     // RFC 6454 Origin is single-valued; fail closed on duplicates so a leading loopback Origin cannot mask another.

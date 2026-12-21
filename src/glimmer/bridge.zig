@@ -3,12 +3,13 @@
 const std = @import("std");
 const http = @import("../http_conn.zig");
 const head = @import("../http_head.zig");
+const routes = @import("../http_routes.zig");
 const Tok = @import("../text/tokenizer.zig").Tokenizer;
 const Str = []const u8;
 const Sink = *const fn (*anyopaque, [*]const u32, usize) callconv(.c) void;
 
 fn encode(tok: *const Tok, bytes: [*]const u8, len: usize, ctx: *anyopaque, sink: Sink) callconv(.c) bool {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
     const ids = tok.encode(arena.allocator(), bytes[0..len]) catch return false;
     sink(ctx, ids.ptr, ids.len);
@@ -25,8 +26,7 @@ fn send(c: *http.Conn, status: c_int, data: [*]const u8, len: usize) callconv(.c
     // write-half shutdown for a dead reader. Only the HTTP thread probes.
     if (status == -1) return !c.peerClosed();
     if (status == 0 or status == 1) {
-        if (status == 1) c.writeAll("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n") catch return false;
-        if (status == 1) c.sse_headers_sent = true;
+        if (status == 1) http.sendSseHeaders(c, "glimmer.chat", @import("../http.zig").SSE_ALLOW_HEADERS_DEFAULT) catch return false;
         c.writeAll(data[0..len]) catch return false;
     } else {
         const s: Str = switch (status) {
@@ -62,7 +62,20 @@ fn client(io: std.Io, stream: std.Io.net.Stream, port: u16, handle: Handle) void
     };
     const headers = req.buf[0..req.header_end];
     const line = head.requestLine(headers);
-    if (http.crossOriginRefusedForPeer(line.method, line.target, headers, "127.0.0.1", port, true, null)) {
+    const path = if (std.mem.indexOfScalar(u8, line.target, '?')) |q| line.target[0..q] else line.target;
+    // Session reset and close change server state, and `sushi serve` has no
+    // such route to guard, so refuse every foreign origin here.
+    const session_route = std.mem.startsWith(u8, path, "/v1/sessions/");
+    c.cors_restricted = session_route or routes.restrictsCorsPath(path);
+    if (std.mem.eql(u8, line.method, "OPTIONS")) {
+        http.sendResponse(&c, "204 No Content", "text/plain", "") catch {};
+        return;
+    }
+    const refused = if (session_route)
+        http.crossOriginRefusedHeaders(headers, "127.0.0.1", port, true, null)
+    else
+        http.crossOriginRefusedForPeer(line.method, path, headers, "127.0.0.1", port, true, null);
+    if (refused) {
         http.sendResponse(&c, "403 Forbidden", "text/plain", "Forbidden") catch {};
         return;
     }

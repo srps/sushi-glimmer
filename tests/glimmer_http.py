@@ -93,6 +93,31 @@ def contract():
     )
 
 
+def raw(method, path, headers=None, data=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+    try:
+        c.request(method, path, None if data is None else json.dumps(data), headers or {})
+        r = c.getresponse()
+        return r.status, r.getheader("Access-Control-Allow-Origin"), r.read()
+    finally:
+        c.close()
+
+
+def browser():
+    status, cors, _ = raw("OPTIONS", CHAT, {"Origin": "http://example.com"})
+    assert (status, cors) == (204, "*"), (status, cors)
+    stream = body("Say OK", 4, stream=True)
+    status, cors, payload = raw("POST", CHAT, {"Content-Type": "application/json"}, stream)
+    assert (status, cors) == (200, "*") and payload.rstrip().endswith(b"data: [DONE]"), (status, cors)
+    reset = "/v1/sessions/browser-guard/reset"
+    status, cors, _ = raw("OPTIONS", reset, {"Origin": "http://example.com"})
+    assert (status, cors) == (204, None), (status, cors)
+    assert raw("POST", reset, {"Origin": "http://example.com"})[0] == 403
+    assert raw("DELETE", reset[: -len("/reset")], {"Origin": "http://example.com"})[0] == 403
+    assert raw("POST", reset, {"Origin": f"http://127.0.0.1:{port}"})[0] == 200
+    print("PASS preflight, streaming CORS and same-origin session controls", flush=True)
+
+
 def visible_stop():
     # This completion quotes the would-be stop in reasoning before it
     # appears in the answer. Exercise the same prompt in both delivery modes.
@@ -221,6 +246,7 @@ if __name__ == "__main__":
     contract()
     visible_stop()
     if not args.contract_only:
+        browser()
         session()
         cancelled(False)
         cancelled(True)
