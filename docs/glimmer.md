@@ -238,7 +238,7 @@ test and benchmark dependency.
 
 ```sh
 uv venv --python 3.12 .venv-glimmer
-uv pip install --python .venv-glimmer/bin/python mlx==0.33.0 numpy tokenizers pillow
+uv pip install --python .venv-glimmer/bin/python mlx==0.33.0 numpy "tokenizers<1" pillow
 export PYTHON="$PWD/.venv-glimmer/bin/python"
 scripts/test-glimmer-native.sh /tmp/glimmer-verify all
 ```

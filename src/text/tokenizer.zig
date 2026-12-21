@@ -266,9 +266,9 @@ pub const Tokenizer = struct {
     /// Digits per pre-token for the byte-level path: 1 (`\p{N}`, Qwen/GPT-2)
     /// or 3 (`\p{N}{1,3}`, DeepSeek-V4/Llama-3) — parsed from tokenizer.json.
     digit_group: u8 = 1,
-    /// Pre-tokenizer grammar, parsed from the tokenizer.json Split regex.
     /// Optional model-specific split applied before byte-level BPE.
     custom_split: ?*const fn (std.mem.Allocator, []const u8, *std.ArrayList([]const u8)) anyerror!void = null,
+    /// Pre-tokenizer grammar, parsed from the tokenizer.json Split regex.
     pretok_style: PretokStyle = .gpt2,
     /// Exact supported Split grammar, selected from tokenizer.json, never model name.
     word_rules: WordRules = .legacy,
