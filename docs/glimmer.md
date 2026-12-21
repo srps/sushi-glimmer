@@ -161,7 +161,8 @@ The target has 52 layers, hidden width 6,656, 32 query heads, two KV heads
 and head width 128. Thirty-nine local layers use interleaved rotary positions
 with a 2,048-token window. Every fourth layer uses full attention without RoPE.
 Each local KV ring has 2,559 slots plus 16 when DFlash is enabled. Full-attention
-KV grows in blocks. A snapshot shares arrays until an update. Compression is
+KV starts at 512 rows and doubles toward the context, as Muse's cache does.
+A snapshot shares arrays until an update. Compression is
 limited to full attention. Quantized KV storage and INT4 model weights are
 independent options.
 

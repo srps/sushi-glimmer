@@ -82,11 +82,19 @@ struct Segment {
   int start, n;
   bool verify, produce_output;
 };
+// Full-attention KV starts at one chunk and doubles toward the context limit,
+// as the reference CacheConfig does. Growing by a fixed chunk instead copies
+// the whole history every 512 rows, which is quadratic in reply length.
+int full_capacity(int old, int needed, int limit) {
+  int rounded = (needed + chunk - 1) / chunk * chunk;
+  return old >= rounded ? old : std::max(rounded, std::min(2 * old, limit));
+}
 // Only overwrite dead rows. The last 2047 committed local positions and up
 // to 512 prefill rows plus a reserved 16-row draft block must fit even across a wrap.
-void write_cache(KV &dest, const KV &src, int pos, bool local, int local_slots) {
-  int n = src[0].shape(2), slots = local ? local_slots : ((pos + n + chunk - 1) / chunk) * chunk;
-  int at = local ? pos % local_slots : pos;
+void write_cache(KV &dest, const KV &src, int pos, bool local, int local_slots, int full_limit) {
+  int n = src[0].shape(2), at = local ? pos % local_slots : pos;
+  int slots = local ? local_slots
+                    : full_capacity(dest.empty() ? 0 : dest[0].shape(2), pos + n, full_limit);
   if (dest.empty()) {
     if (pos)
       throw std::logic_error("KV prefix is missing");
@@ -120,7 +128,7 @@ KV visible(const KV &kv, int begin, int n, KvFormat format) {
   return result;
 }
 array attend(const Arrays &fused, const std::vector<Segment> &spans, int layer, KvFormat storage,
-             int local_slots) {
+             int local_slots, int full_limit) {
   bool local = layer % 4 != 3;
   struct Part {
     int index;
@@ -137,7 +145,7 @@ array attend(const Arrays &fused, const std::vector<Segment> &spans, int layer, 
     auto &kv = owner->target[layer];
     auto format = local ? KvFormat::BF16 : storage;
     write_cache(kv, format == KvFormat::BF16 ? KV{k, v} : compress(k, v, format), pos, local,
-                local_slots);
+                local_slots, full_limit);
     if (format != KvFormat::Q4_1)
       if (auto y = helion_attention(q, kv, pos, local ? window : 0)) {
         results[i] = flatten_heads(*y);
@@ -207,7 +215,8 @@ struct Target {
   }
 };
 
-Engine::Engine(const std::string &root, const EngineOptions &options) : storage(options.storage) {
+Engine::Engine(const std::string &root, const EngineOptions &options)
+    : storage(options.storage), full_limit((options.context + 16 + chunk - 1) / chunk * chunk) {
   Weights w;
   for (int i = 1; i <= 3; i++) {
     auto shard =
@@ -397,7 +406,7 @@ void Engine::run(std::vector<Prefill> &prompts, std::vector<Decode> &decodes) {
     auto qkv = fused_qk(packed, c, sine, i % 4 != 3);
     auto projections = split(packed, {4352, 4608}, -1);
     qkv.push_back(projections[1]);
-    auto y = attend(qkv, spans, i, storage, ring + (draft ? 16 : 0));
+    auto y = attend(qkv, spans, i, storage, ring + (draft ? 16 : 0), full_limit);
     x = fused_norm(b.out(y * sigmoid(projections[2])), b.post, x);
     auto h = fused_swiglu(b.up(fused_norm(x, b.ff)));
     x = fused_norm(b.down(h), b.final, x);

@@ -12,6 +12,7 @@ namespace glimmer {
 using Tokens = std::vector<uint32_t>;
 using Weights = std::unordered_map<std::string, array>;
 constexpr int vocab = 202048, hidden = 6656, window = 2048, ring = window + chunk - 1;
+constexpr int default_context = 131072;
 struct Sampling {
   double temperature = 1, top_p = 1;
   int top_k = 0;
@@ -56,6 +57,7 @@ struct EngineOptions {
   KvFormat storage = KvFormat::BF16;
   bool dflash = true;
   std::string assistant_path;
+  int context = default_context;
 };
 struct Draft;
 struct Target;
@@ -73,6 +75,7 @@ struct Engine {
 
 private:
   KvFormat storage;
+  int full_limit; // context plus one draft block, in whole chunks
   std::unique_ptr<Target> target;
   std::unique_ptr<Draft> draft;
 };

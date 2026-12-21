@@ -346,6 +346,7 @@ Config options(const char *path, const char *args) {
   }
   if (!cfg.engine.dflash)
     cfg.proposals = 0;
+  cfg.engine.context = cfg.context;
   return cfg;
 }
 class Service {

@@ -15,7 +15,7 @@ constexpr auto model_id = "glimmer_1_5";
 struct Config {
   string path;
   EngineOptions engine;
-  int concurrency = 4, context = 131072, proposals = 7, default_limit = 16384, prefixes = 8;
+  int concurrency = 4, context = default_context, proposals = 7, default_limit = 16384, prefixes = 8;
   bool every = true, vision = true;
   int batch_delay_us = 1000;
   size_t cache_bytes = size_t(8) << 30;
