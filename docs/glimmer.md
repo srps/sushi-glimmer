@@ -104,8 +104,7 @@ is dropped at a scheduling boundary. Network writes cannot block all model work.
 [Prompt rendering](../src/glimmer/native/prompt.cpp) and [stream handling](../src/glimmer/native/stream.cpp)
 implement recipient headers, reasoning, visible text, ATEM function calls,
 incremental UTF-8, content stops and usage. The launcher never invokes the earlier
-Python implementation in `src/glimmer/full`. The older `--native-text` diagnostic
-uses a different minimal model and is excluded from native performance results.
+Python implementation in `src/glimmer/full`.
 
 ### One scheduler iteration
 

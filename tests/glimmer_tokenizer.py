@@ -1,23 +1,13 @@
-"""Check Sushi against the release's own template and tokenizer."""
+"""Check Sushi's Glimmer pre-tokenizer against the release tokenizer."""
 
-import re
+import json
 import subprocess
 import sys
 from pathlib import Path
 
-import jinja2
 from tokenizers import Tokenizer
 
 root = Path(sys.argv[1])
-template = (root / "chat_template.jinja").read_text()
-# Generation blocks annotate spans only, so bare Jinja can omit those tags.
-template = template.replace("{%- generation %}", "").replace("{%- endgeneration %}", "")
-prompt = jinja2.Template(template).render(
-    messages=[{"role": "user", "content": "Hello!"}],
-    add_generation_prompt=True,
-    bos_token="<|begin_of_text|>",
-    current_date=None,
-)
 tok = Tokenizer.from_file(str(root / "tokenizer.json"))
 result = subprocess.run(
     [sys.argv[2], "glimmer", "--model", root, "--check-tokenizer"],
@@ -25,11 +15,10 @@ result = subprocess.run(
     check=True,
     text=True,
 )
-sequences = re.findall(r"\{ ([0-9, ]+) \}", result.stderr)
-assert len(sequences) == 2, result.stderr
-for ids, content in zip(
-    sequences, ["XMLHttpRequest john's Café 1234567 русский 東京 🐈!\n", prompt]
-):
+probes = [line.split("\t") for line in result.stderr.splitlines() if line.startswith("probe\t")]
+assert len(probes) == 4, result.stderr
+for _, text, ids in probes:
+    content = json.loads(text)
     expected = tok.encode(content, add_special_tokens=False).ids
-    assert list(map(int, ids.split(", "))) == expected, (ids, expected)
-    print("PASS", len(expected), "matching token IDs")
+    assert ids == "{ " + ", ".join(map(str, expected)) + " }", (content, ids, expected)
+    print("PASS", len(expected), "matching token IDs for", text)

@@ -148,12 +148,6 @@ pub fn build(b: *std.Build) void {
         split.addArg("-o");
         mod.addObjectFile(split.addOutputFileArg("glimmer-split.o"));
         mod.linkFramework("Foundation", .{});
-        const cpp = b.addSystemCommand(&.{ "xcrun", "clang++", "-std=c++20", "-O3", "-Ilib/mlx-src", "-c" });
-        cpp.addFileArg(b.path("src/glimmer/model.cpp"));
-        cpp.addArg("-o");
-        mod.addObjectFile(cpp.addOutputFileArg("glimmer.o"));
-        mod.linkSystemLibrary("mlx", .{ .use_pkg_config = .no });
-        mod.link_libcpp = true;
     }
     const exe = b.addExecutable(.{ .name = "sushi", .root_module = mod });
     exe.headerpad_max_install_names = true;
