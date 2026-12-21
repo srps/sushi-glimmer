@@ -9,19 +9,29 @@ fn eq(a: Str, b: Str) bool {
     return std.mem.eql(u8, a, b);
 }
 
-extern fn glimmer_split(bytes: [*]const u8, size: usize, ends: [*]usize) usize;
+extern fn glimmer_split(bytes: [*]const u8, size: usize, ctx: *anyopaque, word: *const fn (*anyopaque, usize) callconv(.c) bool) bool;
+
+const Split = struct {
+    a: Alloc,
+    text: Str,
+    words: *std.ArrayList(Str),
+    start: usize = 0,
+    oom: bool = false,
+
+    fn word(ctx: *anyopaque, end: usize) callconv(.c) bool {
+        const self: *Split = @ptrCast(@alignCast(ctx));
+        self.words.append(self.a, self.text[self.start..end]) catch {
+            self.oom = true;
+            return false;
+        };
+        self.start = end;
+        return true;
+    }
+};
 
 fn splitWords(a: Alloc, text: Str, words: *std.ArrayList(Str)) !void {
-    const ends = try a.alloc(usize, text.len);
-    defer a.free(ends);
-    const count = glimmer_split(text.ptr, text.len, ends.ptr);
-    if (count == 0) return error.InvalidSplit;
-    try words.ensureUnusedCapacity(a, count);
-    var start: usize = 0;
-    for (ends[0..count]) |end| {
-        words.appendAssumeCapacity(text[start..end]);
-        start = end;
-    }
+    var split: Split = .{ .a = a, .text = text, .words = words };
+    if (!glimmer_split(text.ptr, text.len, &split, Split.word)) return if (split.oom) error.OutOfMemory else error.InvalidSplit;
 }
 
 pub fn selected(args: []const Str) bool {
