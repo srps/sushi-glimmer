@@ -26,7 +26,7 @@ case "$kind" in
     *) echo "usage: $0 OUT [all|native|compare|compile]" >&2; exit 2 ;;
 esac
 pids=""
-for test in schedule helion fused engine probe template vision; do
+for test in schedule sessions helion fused engine probe template vision; do
     compile "$test" &
     pids="$pids $!"
 done
@@ -36,6 +36,7 @@ for pid in $pids; do wait "$pid" || failed=1; done
 if [ "$kind" = compile ]; then exit 0; fi
 if [ "$kind" != compare ]; then
     "$out/schedule" | tee "$out/schedule.log"
+    "$out/sessions" | tee "$out/sessions.log"
     "$out/helion" | tee "$out/helion.log"
     "$out/fused" | tee "$out/fused.log"
     for mode in bf16 q4; do

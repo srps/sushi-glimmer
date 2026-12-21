@@ -205,6 +205,7 @@ placeholders during prefill. Media requests bypass prompt and session snapshots.
 - `GET /health`, `GET /v1/models`, `POST /v1/chat/completions` and `GET /metrics`.
   Use `session_id` for a named conversation. Reset it with
   `POST /v1/sessions/ID/reset` or remove it with `DELETE /v1/sessions/ID`.
+  A session name is free again as soon as its request ends, however it ends.
 - Defaults are four active requests, a 1 ms idle admission delay, context 131,072,
   a default 16,384-token reply cap and eight prompt entries. Set
   `--prefix-cache-entries 0` for uncached trials. Named sessions have a

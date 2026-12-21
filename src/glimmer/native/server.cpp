@@ -1,6 +1,7 @@
 // Sushi owns HTTP, the tokenizer and connection lifetimes. This library owns
 // a single Metal lane. Neither client I/O nor prompt parsing holds that lane.
 #include "protocol.h"
+#include "sessions.h"
 #include "vision.h"
 #include <mlx/memory.h>
 #include <algorithm>
@@ -14,7 +15,6 @@
 #include <list>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <thread>
 
 namespace glimmer {
@@ -85,6 +85,7 @@ struct Task {
   Request req;
   std::shared_ptr<Channel> channel;
   string control;
+  Sessions::Lease lease;
 };
 struct Snapshot {
   string session;
@@ -349,10 +350,10 @@ Config options(const char *path, const char *args) {
 }
 class Service {
   std::thread lane;
+  Sessions sessions;
   std::mutex mutex;
   std::condition_variable cv;
   std::deque<std::shared_ptr<Task>> waiting;
-  std::set<string> busy;
   bool stop = false;
   std::unique_ptr<Engine> model;
   std::unique_ptr<Vision> vision;
@@ -450,8 +451,7 @@ public:
       std::lock_guard lock(mutex);
       if (stop || waiting.size() >= 64)
         throw ApiError("Server is busy", 503, "server_busy");
-      auto &sid = task->req.session;
-      if (!sid.empty() && !busy.insert(sid).second)
+      if (!sessions.acquire(task->req.session, task->lease))
         throw ApiError("Session already in use", 409, "session_busy");
       waiting.push_back(task);
     }
@@ -459,29 +459,23 @@ public:
   }
 
 private:
-  void release(const string &session) {
-    if (session.empty())
-      return;
-    std::lock_guard lock(mutex);
-    busy.erase(session);
-  }
   void failed(Slot &s, const std::exception &error) {
     const auto *api = dynamic_cast<const ApiError *>(&error);
     ++failures;
-    release(s.req.session);
+    s.task->lease.reset();
     s.channel.failure(api ? api->status : 500, error.what(), api ? api->code : "inference_error");
     s.done = true;
   }
   void admit(const std::shared_ptr<Task> &t) {
     if (t->channel->cancelled) {
       ++cancelled;
-      release(t->req.session);
+      t->lease.reset();
       return;
     }
     if (!t->control.empty()) {
       auto &sid = t->req.session;
       cache.remove(sid);
-      release(sid);
+      t->lease.reset();
       t->channel->push(200, dump(Json{{t->control, true}, {"session_id", sid}}), true);
       return;
     }
@@ -583,7 +577,8 @@ private:
           continue;
         }
       if (s.done) {
-        release(s.req.session);
+        // Free the name before the final event so the client's next turn is admitted.
+        s.task->lease.reset();
         if (s.channel.cancelled) {
           ++cancelled;
           continue;
