@@ -10,8 +10,10 @@ in the serving path.
 
 Use the repository's pinned Zig and normal MLX build on macOS 26.2 or later.
 The following alternative stages Sushi 1.11.1's existing libraries on a Mac
-with Xcode Command Line Tools. Use this sequence on a clean checkout with
-the matching Homebrew version. Skip staging if Sushi is already built.
+with Xcode Command Line Tools. Use this sequence on a clean checkout only when
+Homebrew's `sushi --version` prints 1.11.1. Later releases ship different
+libraries, so build MLX with `scripts/build-mlx.sh` instead. Skip staging if
+Sushi is already built.
 
 ```sh
 ./scripts/fetch-zig.sh
@@ -36,10 +38,11 @@ sushi-glimmer --check-tokenizer
 sushi-glimmer --port 12347
 ```
 
-The installer updates the private launcher under `$HOME/.local/bin` and
-the build under `$HOME/.local/share/sushi-glimmer`. The Homebrew binary
-is independent. The installed launcher accepts `GLIMMER_MODEL` for a
-custom absolute path. Alternatively use the checkout directly.
+The installer writes one launcher, `$HOME/.local/bin/sushi-glimmer`, which runs
+the build in this checkout. A rebuild takes effect without installing again.
+Rerun the installer if the checkout moves. The Homebrew binary is independent.
+The launcher accepts `GLIMMER_MODEL` for a custom absolute path. Alternatively
+use the checkout directly.
 
 ```sh
 model="$HOME/.sushi/models/meta-models/Muse-Glimmer-1.5-30B-INT4"
@@ -104,7 +107,9 @@ is dropped at a scheduling boundary. Network writes cannot block all model work.
 [Prompt rendering](../src/glimmer/native/prompt.cpp) and [stream handling](../src/glimmer/native/stream.cpp)
 implement recipient headers, reasoning, visible text, ATEM function calls,
 incremental UTF-8, content stops and usage. The launcher never invokes the earlier
-Python implementation in `src/glimmer/full`.
+Python implementation in `src/glimmer/full`. Its `worker` uses the `.venv-glimmer`
+environment [described below](#validation-and-measurements), or the interpreter
+named by `SUSHI_MLX_PYTHON`.
 
 ### One scheduler iteration
 
